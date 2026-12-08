@@ -194,21 +194,25 @@ func (s *serverClient) Start(ctx context.Context) error {
 		return err
 	}
 
-	err = s.opampClient.Start(ctx, settings)
-	if err != nil {
-		s.logger.Error("Error while starting opamp client", zap.Error(err))
-		return err
-	}
-
+	// Apply the noop config before connecting (#23). The server may send the remote config as soon as the client
+	// connects: applied after it, the noop config would replace it, and the collector would stay without receivers
+	// while reporting the remote config as effective (the same remote config again is not reloaded, its hash is
+	// already the current one).
 	noopConfig, err := s.initialNopConfig()
 	if err != nil {
 		return fmt.Errorf("failed to get noop config: %s", err)
 	}
 
-	// Apply noop config
 	s.runningNopConfig.Store(true)
 	if err := s.reload(noopConfig); err != nil {
 		return fmt.Errorf("failed to start with noop config: %s", err)
+	}
+
+	err = s.opampClient.Start(ctx, settings)
+	if err != nil {
+		s.logger.Error("Error while starting opamp client", zap.Error(err))
+		s.coll.Shutdown()
+		return err
 	}
 
 	// Watch for any async errors from the collector and initiate a shutdown
@@ -274,8 +278,13 @@ func (s *serverClient) initialNopConfig() ([]byte, error) {
 func (s *serverClient) Stop(ctx context.Context) error {
 	s.logger.Info("Stopping OpAMP server client")
 	close(s.stopped)
-	s.coll.Shutdown()
+	// OpAMP first, so that no remote config arrives any more, then the collector under reloadMux: a reload in
+	// progress (Restart = Shutdown + Run) would otherwise start the collector again after this Shutdown, and leave it
+	// running with its ports (#23).
 	opampErr := s.opampClient.Stop(ctx)
+	s.reloadMux.Lock()
+	s.coll.Shutdown()
+	s.reloadMux.Unlock()
 	collErr := <-s.coll.ErrorChan()
 	return multierr.Combine(opampErr, collErr)
 }
