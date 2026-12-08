@@ -278,8 +278,13 @@ func (s *serverClient) initialNopConfig() ([]byte, error) {
 func (s *serverClient) Stop(ctx context.Context) error {
 	s.logger.Info("Stopping OpAMP server client")
 	close(s.stopped)
-	s.coll.Shutdown()
+	// OpAMP first, so that no remote config arrives any more, then the collector under reloadMux: a reload in
+	// progress (Restart = Shutdown + Run) would otherwise start the collector again after this Shutdown, and leave it
+	// running with its ports (#23).
 	opampErr := s.opampClient.Stop(ctx)
+	s.reloadMux.Lock()
+	s.coll.Shutdown()
+	s.reloadMux.Unlock()
 	collErr := <-s.coll.ErrorChan()
 	return multierr.Combine(opampErr, collErr)
 }
