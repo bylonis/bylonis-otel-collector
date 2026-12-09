@@ -65,3 +65,23 @@ func (b *batch) addTs(ts *ts) {
 func (b *batch) addExpHist(expHist *exponentialHistogramSample) {
 	b.expHist = append(b.expHist, expHist)
 }
+
+// stampOrgID asigna org_id a los elementos añadidos desde los indices dados
+// (los generados por un mismo resource).
+func (b *batch) stampOrgID(orgID string, fromSamples, fromExpHist, fromTs, fromMetadata int) {
+	if orgID == "" {
+		return
+	}
+	for _, s := range b.samples[fromSamples:] {
+		s.orgID = orgID
+	}
+	for _, e := range b.expHist[fromExpHist:] {
+		e.orgID = orgID
+	}
+	for _, t := range b.ts[fromTs:] {
+		t.orgID = orgID
+	}
+	for _, m := range b.metadata[fromMetadata:] {
+		m.orgID = orgID
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"crypto/md5"
 	"errors"
 	"fmt"
+	"github.com/bylonis/bylonis-otel-collector/internal/common/orgid"
 	"net/url"
 	"strconv"
 	"strings"
@@ -345,6 +346,7 @@ func newStructuredSpanV3(bucketStart uint64, fingerprint string, otelSpan ptrace
 		ServiceName: ServiceName,
 
 		IsRemote: isRemote,
+		OrgID:    orgid.FromResource(resource),
 
 		Tenant: &tenant,
 

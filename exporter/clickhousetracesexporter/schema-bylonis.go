@@ -197,6 +197,9 @@ type SpanV3 struct {
 	HasError           bool   `json:"-"`
 	IsRemote           string `json:"-"`
 
+	// OrgID viene del atributo de resource bylonis.org_id ('' si no existe)
+	OrgID string `json:"-"`
+
 	// check if this is really required
 	Tenant *string `json:"-"`
 

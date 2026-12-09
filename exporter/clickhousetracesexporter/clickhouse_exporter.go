@@ -73,8 +73,10 @@ const (
 		db_name,
 		db_operation,
 		has_error,
-		is_remote
+		is_remote,
+		org_id
 		) VALUES (
+			?,
 			?,
 			?,
 			?,

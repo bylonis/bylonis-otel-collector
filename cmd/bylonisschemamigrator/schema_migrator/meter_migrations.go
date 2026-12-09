@@ -205,4 +205,5 @@ var MeterMigrations = []SchemaMigrationRecord{
 			},
 		},
 	},
+	orgIDMeterMigration(),
 }

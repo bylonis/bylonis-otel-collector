@@ -975,4 +975,5 @@ var MetricsMigrations = []SchemaMigrationRecord{
 			},
 		},
 	},
+	orgIDMetricsMigration(),
 }

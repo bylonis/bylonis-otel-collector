@@ -32,6 +32,7 @@ import (
 	"go.uber.org/zap"
 
 	pkgfingerprint "github.com/bylonis/bylonis-otel-collector/internal/common/fingerprint"
+	"github.com/bylonis/bylonis-otel-collector/internal/common/orgid"
 )
 
 var (
@@ -41,10 +42,10 @@ var (
 	maxSuffix         = ".max"
 	bucketSuffix      = ".bucket"
 	quantilesSuffix   = ".quantile"
-	samplesSQLTmpl    = "INSERT INTO %s.%s (env, temporality, metric_name, fingerprint, unix_milli, value, flags, inserted_at_unix_milli) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-	timeSeriesSQLTmpl = "INSERT INTO %s.%s (env, temporality, metric_name, description, unit, type, is_monotonic, fingerprint, unix_milli, labels, attrs, scope_attrs, resource_attrs, __normalized, inserted_at_unix_milli) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	expHistSQLTmpl    = "INSERT INTO %s.%s (env, temporality, metric_name, fingerprint, unix_milli, count, sum, min, max, sketch, flags, inserted_at_unix_milli) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	metadataSQLTmpl   = "INSERT INTO %s.%s (temporality, metric_name, description, unit, type, is_monotonic, attr_name, attr_type, attr_datatype, attr_string_value, first_reported_unix_milli, last_reported_unix_milli) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	samplesSQLTmpl    = "INSERT INTO %s.%s (env, temporality, metric_name, fingerprint, unix_milli, value, flags, inserted_at_unix_milli, org_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	timeSeriesSQLTmpl = "INSERT INTO %s.%s (env, temporality, metric_name, description, unit, type, is_monotonic, fingerprint, unix_milli, labels, attrs, scope_attrs, resource_attrs, __normalized, inserted_at_unix_milli, org_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	expHistSQLTmpl    = "INSERT INTO %s.%s (env, temporality, metric_name, fingerprint, unix_milli, count, sum, min, max, sketch, flags, inserted_at_unix_milli, org_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	metadataSQLTmpl   = "INSERT INTO %s.%s (temporality, metric_name, description, unit, type, is_monotonic, attr_name, attr_type, attr_datatype, attr_string_value, first_reported_unix_milli, last_reported_unix_milli, org_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 
 const NanDetectedErrMsg = "NaN detected in data point, skipping entire data point"
@@ -84,6 +85,7 @@ type sample struct {
 	unixMilli   int64
 	value       float64
 	flags       uint32
+	orgID       string
 }
 
 // exponentialHistogramSample represents a single exponential histogram sample
@@ -100,6 +102,7 @@ type exponentialHistogramSample struct {
 	min         float64
 	max         float64
 	flags       uint32
+	orgID       string
 }
 
 // ts represents a single time series
@@ -118,6 +121,7 @@ type ts struct {
 	attrs         map[string]string
 	scopeAttrs    map[string]string
 	resourceAttrs map[string]string
+	orgID         string
 }
 
 // metadata represents a single metric metadata
@@ -135,6 +139,7 @@ type metadata struct {
 	attrStringValue        string
 	firstReportedUnixMilli int64
 	lastReportedUnixMilli  int64
+	orgID                  string
 }
 
 type ExporterOption func(e *clickhouseMetricsExporter) error
@@ -972,6 +977,8 @@ func (c *clickhouseMetricsExporter) prepareBatch(ctx context.Context, md pmetric
 			env = de.AsString()
 		}
 
+		nSamples, nExpHist, nTs, nMeta := len(batch.samples), len(batch.expHist), len(batch.ts), len(batch.metadata)
+
 		for j := 0; j < rm.ScopeMetrics().Len(); j++ {
 			sm := rm.ScopeMetrics().At(j)
 			scopeFingerprint := pkgfingerprint.NewFingerprint(pkgfingerprint.ScopeFingerprintType, resourceFingerprint.Hash(), sm.Scope().Attributes(), map[string]string{
@@ -1000,6 +1007,8 @@ func (c *clickhouseMetricsExporter) prepareBatch(ctx context.Context, md pmetric
 				}
 			}
 		}
+		// org_id (bylonis.org_id del resource) para todo lo generado por este resource
+		batch.stampOrgID(orgid.FromResource(rm.Resource()), nSamples, nExpHist, nTs, nMeta)
 	}
 	c.processMetricsDuration.Record(
 		ctx,
@@ -1070,6 +1079,7 @@ func (c *clickhouseMetricsExporter) writeBatch(ctx context.Context, batch *batch
 				ts.resourceAttrs,
 				false,
 				time.Now().UnixMilli(),
+				ts.orgID,
 			)
 			if err != nil {
 				return err
@@ -1113,6 +1123,7 @@ func (c *clickhouseMetricsExporter) writeBatch(ctx context.Context, batch *batch
 				sample.value,
 				sample.flags,
 				time.Now().UnixMilli(),
+				sample.orgID,
 			)
 			if err != nil {
 				return err
@@ -1172,6 +1183,7 @@ func (c *clickhouseMetricsExporter) writeBatch(ctx context.Context, batch *batch
 				expHist.sketch,
 				expHist.flags,
 				time.Now().UnixMilli(),
+				expHist.orgID,
 			)
 			if err != nil {
 				return err
@@ -1217,6 +1229,7 @@ func (c *clickhouseMetricsExporter) writeBatch(ctx context.Context, batch *batch
 				meta.attrStringValue,
 				meta.firstReportedUnixMilli,
 				meta.lastReportedUnixMilli,
+				meta.orgID,
 			)
 			if err != nil {
 				return err
