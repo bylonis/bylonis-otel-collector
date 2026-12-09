@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/bylonis/bylonis-otel-collector/internal/common/orgid"
 	"github.com/bylonis/bylonis-otel-collector/utils/fingerprint"
 	"github.com/bylonis/bylonis-otel-collector/utils/flatten"
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -57,6 +58,7 @@ func (w *attributeMetadataWriter) Process(ctx context.Context, ld plog.Logs) err
 		})
 		flattenedResourceAttrs := flatten.FlattenJSON(resourceAttrs, "")
 		resourceFingerprint := fingerprint.FingerprintHash(flattenedResourceAttrs)
+		orgID := orgid.FromResource(rl.Resource())
 
 		sls := rl.ScopeLogs()
 		for j := 0; j < sls.Len(); j++ {
@@ -87,6 +89,7 @@ func (w *attributeMetadataWriter) Process(ctx context.Context, ld plog.Logs) err
 					rAttrs:                 flattenedResourceAttrs,
 					attrs:                  filteredLogRecordAttrs,
 					roundedSixHrsUnixMilli: roundedSixHrsUnixMilli,
+					orgID:                  orgID,
 				})
 			}
 		}

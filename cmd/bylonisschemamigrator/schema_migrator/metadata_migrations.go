@@ -151,4 +151,5 @@ var MetadataMigrations = []SchemaMigrationRecord{
 			},
 		},
 	},
+	orgIDKeysMetadataMigration(),
 }

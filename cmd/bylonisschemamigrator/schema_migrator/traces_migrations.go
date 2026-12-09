@@ -1348,6 +1348,7 @@ var TracesMigrations = []SchemaMigrationRecord{
 		},
 	},
 	orgIDTracesMigration(),
+	orgIDKeysTracesMigration(),
 }
 
 // spanIndexV3MaterializedViews re-points the materialized views that read from the

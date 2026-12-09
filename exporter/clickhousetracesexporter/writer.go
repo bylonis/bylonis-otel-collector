@@ -312,11 +312,13 @@ func (w *SpanWriter) writeTagBatchV3(ctx context.Context, batchSpans []*SpanV3) 
 
 	for _, span := range batchSpans {
 		unixMilli := (int64(span.StartTimeUnixNano/1e6) / 3600000) * 3600000
+		// org_id de la telemetria ('' sin org): entra en las claves de dedup/cache y en los INSERT
+		orgID := span.OrgID
 
 		for _, spanAttribute := range span.SpanAttributes {
 
 			// form a map key of span attribute key, tagType, dataType, isColumn and value
-			mapOfSpanAttributeValueKey := spanAttribute.Key + spanAttribute.TagType + spanAttribute.DataType + spanAttribute.StringValue + strconv.FormatFloat(spanAttribute.NumberValue, 'f', -1, 64)
+			mapOfSpanAttributeValueKey := orgID + "\x00" + spanAttribute.Key + spanAttribute.TagType + spanAttribute.DataType + spanAttribute.StringValue + strconv.FormatFloat(spanAttribute.NumberValue, 'f', -1, 64)
 
 			// check if mapOfSpanAttributeValueKey already exists in map
 			_, ok := mapOfSpanAttributeValues[mapOfSpanAttributeValueKey]
@@ -327,7 +329,7 @@ func (w *SpanWriter) writeTagBatchV3(ctx context.Context, batchSpans []*SpanV3) 
 			mapOfSpanAttributeValues[mapOfSpanAttributeValueKey] = struct{}{}
 
 			// form a map key of span attribute key, tagType, dataType and isColumn
-			mapOfSpanAttributeKey := spanAttribute.Key + spanAttribute.TagType + spanAttribute.DataType + strconv.FormatBool(spanAttribute.IsColumn)
+			mapOfSpanAttributeKey := utils.OrgScopedKey(orgID, spanAttribute.Key+spanAttribute.TagType+spanAttribute.DataType+strconv.FormatBool(spanAttribute.IsColumn))
 
 			// check if mapOfSpanAttributeKey already exists in map
 			_, ok = mapOfSpanAttributeKeys[mapOfSpanAttributeKey]
@@ -338,6 +340,7 @@ func (w *SpanWriter) writeTagBatchV3(ctx context.Context, batchSpans []*SpanV3) 
 						spanAttribute.TagType,
 						spanAttribute.DataType,
 						spanAttribute.IsColumn,
+						orgID,
 					)
 					if err != nil {
 						return fmt.Errorf("could not append span to tagKey Statement to batch due to error: %w", err)
@@ -367,6 +370,7 @@ func (w *SpanWriter) writeTagBatchV3(ctx context.Context, batchSpans []*SpanV3) 
 						spanAttribute.DataType,
 						spanAttribute.StringValue,
 						nil,
+						orgID,
 					)
 				}
 
@@ -380,6 +384,7 @@ func (w *SpanWriter) writeTagBatchV3(ctx context.Context, batchSpans []*SpanV3) 
 						spanAttribute.DataType,
 						nil,
 						spanAttribute.NumberValue,
+						orgID,
 					)
 				}
 			} else if spanAttribute.DataType == "bool" {
@@ -392,6 +397,7 @@ func (w *SpanWriter) writeTagBatchV3(ctx context.Context, batchSpans []*SpanV3) 
 						spanAttribute.DataType,
 						nil,
 						nil,
+						orgID,
 					)
 				}
 			}
@@ -402,22 +408,22 @@ func (w *SpanWriter) writeTagBatchV3(ctx context.Context, batchSpans []*SpanV3) 
 
 		// span fields
 		// name, kind, kind_string, status_code_string, status_code
-		if _, ok := mapOfSpanFields[span.Name]; !ok {
-			mapOfSpanFields[span.Name] = struct{}{}
+		if _, ok := mapOfSpanFields[utils.OrgScopedKey(orgID, span.Name)]; !ok {
+			mapOfSpanFields[utils.OrgScopedKey(orgID, span.Name)] = struct{}{}
 			// TODO: handle error
-			_ = tagStatementV2.Append(unixMilli, "name", utils.TagTypeSpanField, utils.FieldDataTypeString, span.Name, nil)
+			_ = tagStatementV2.Append(unixMilli, "name", utils.TagTypeSpanField, utils.FieldDataTypeString, span.Name, nil, orgID)
 		}
-		if _, ok := mapOfSpanFields[span.SpanKind]; !ok {
-			mapOfSpanFields[span.SpanKind] = struct{}{}
+		if _, ok := mapOfSpanFields[utils.OrgScopedKey(orgID, span.SpanKind)]; !ok {
+			mapOfSpanFields[utils.OrgScopedKey(orgID, span.SpanKind)] = struct{}{}
 			// TODO: handle error
-			_ = tagStatementV2.Append(unixMilli, "kind_string", utils.TagTypeSpanField, utils.FieldDataTypeString, span.SpanKind, nil)
-			_ = tagStatementV2.Append(unixMilli, "kind", utils.TagTypeSpanField, utils.FieldDataTypeFloat64, nil, float64(span.Kind))
+			_ = tagStatementV2.Append(unixMilli, "kind_string", utils.TagTypeSpanField, utils.FieldDataTypeString, span.SpanKind, nil, orgID)
+			_ = tagStatementV2.Append(unixMilli, "kind", utils.TagTypeSpanField, utils.FieldDataTypeFloat64, nil, float64(span.Kind), orgID)
 		}
-		if _, ok := mapOfSpanFields[span.StatusCodeString]; !ok {
-			mapOfSpanFields[span.StatusCodeString] = struct{}{}
+		if _, ok := mapOfSpanFields[utils.OrgScopedKey(orgID, span.StatusCodeString)]; !ok {
+			mapOfSpanFields[utils.OrgScopedKey(orgID, span.StatusCodeString)] = struct{}{}
 			// TODO: handle error
-			_ = tagStatementV2.Append(unixMilli, "status_code_string", utils.TagTypeSpanField, utils.FieldDataTypeString, span.StatusCodeString, nil)
-			_ = tagStatementV2.Append(unixMilli, "status_code", utils.TagTypeSpanField, utils.FieldDataTypeFloat64, nil, float64(span.StatusCode))
+			_ = tagStatementV2.Append(unixMilli, "status_code_string", utils.TagTypeSpanField, utils.FieldDataTypeString, span.StatusCodeString, nil, orgID)
+			_ = tagStatementV2.Append(unixMilli, "status_code", utils.TagTypeSpanField, utils.FieldDataTypeFloat64, nil, float64(span.StatusCode), orgID)
 		}
 	}
 
