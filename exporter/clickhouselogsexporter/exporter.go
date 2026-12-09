@@ -1085,7 +1085,7 @@ func renderInsertLogsResourceSQL(_ *Config) string {
 }
 
 // orgIDFromResource devuelve el valor del atributo de resource bylonis.org_id
-// ('' si no existe). El atributo lo estampa el collector ANTES de exportar, de
+// (” si no existe). El atributo lo estampa el collector ANTES de exportar, de
 // modo que tambien entra en el fingerprint del resource (ver docs/msp-org-id.md).
 func orgIDFromResource(res pcommon.Resource) string {
 	v, ok := res.Attributes().Get(constants.OrgIDResourceAttribute)
