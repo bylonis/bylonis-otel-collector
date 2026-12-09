@@ -61,11 +61,11 @@ indicacion). BD: `bylonis_<señal>`. TTL por defecto 15 dias (logs/trazas), 30 (
 ### Trazas (`bylonis_traces`)
 | Tabla | Motor | ORDER BY | Notas |
 |---|---|---|---|
-| signoz_index_v3 | MergeTree | ts_bucket_start, resource_fingerprint, has_error, name, timestamp | fase 2 |
+| bylonis_index_v3 | MergeTree | ts_bucket_start, resource_fingerprint, has_error, name, timestamp | fase 2 |
 | traces_v3_resource | ReplacingMergeTree | labels, fingerprint, seen_at_ts_bucket_start | dedup seguro con org en labels |
 | trace_summary (+MV) | AggregatingMergeTree | trace_id | agregado por trace_id: org en el MV |
 | tag_attributes_v2 | ReplacingMergeTree | tag_key, tag_type, ... | fase 2 (org en ORDER BY) |
-| dependency_graph_minutes_v2 (+3 MV), usage_explorer (+MV), top_level_operations, span_attributes(_keys), durationSort(+MV), signoz_index_v2, signoz_error_index_v2, signoz_spans | varios (legado/v2) | | revisar cuales siguen escribiendose; los MV deben propagar org_id |
+| dependency_graph_minutes_v2 (+3 MV), usage_explorer (+MV), top_level_operations, span_attributes(_keys), durationSort(+MV), las tablas heredadas v2 de trazas (índices de spans y de errores y spans) | varios (legado/v2) | | revisar cuales siguen escribiendose; los MV deben propagar org_id |
 
 ### Meter (`bylonis_meter`)
 `samples` (MergeTree, temporality, metric_name, fingerprint, dia; TTL 1 año), `samples_agg_1d` (+MV
@@ -106,7 +106,7 @@ una policy para la org raiz debe cubrirlas antes de activar el modo `msp`.
 | samples_v4, exp_hist | resource `bylonis.org_id` (campo nuevo en batch) | n/a | - |
 | time_series_v4* | idem | fingerprint con org (hash del resource) | MVs 6hrs/1day/1week: copiar org_id |
 | samples_v4_agg_*, capacity_*, meter agg | idem | n/a | MV: añadir org_id al SELECT y al GROUP BY |
-| signoz_index_v3, traces_v3_resource, trace_summary | resource `bylonis.org_id` | fingerprint con org | MV trace_summary |
+| bylonis_index_v3, traces_v3_resource, trace_summary | resource `bylonis.org_id` | fingerprint con org | MV trace_summary |
 | tablas de claves/atributos (ver §2) | resource/atributos del batch | org en ORDER BY (tabla nueva) | MVs de logs v1 |
 | meter.samples | resource | n/a | agregado diario |
 
