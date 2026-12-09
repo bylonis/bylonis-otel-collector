@@ -10,6 +10,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	pkgfingerprint "github.com/bylonis/bylonis-otel-collector/internal/common/fingerprint"
+	"github.com/bylonis/bylonis-otel-collector/internal/common/orgid"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/pdata/pmetric"
@@ -17,7 +18,7 @@ import (
 )
 
 var (
-	samplesSQLTmpl = "INSERT INTO %s.%s (temporality, metric_name, description, unit, type, is_monotonic, labels, fingerprint, unix_milli, value) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	samplesSQLTmpl = "INSERT INTO %s.%s (temporality, metric_name, description, unit, type, is_monotonic, labels, fingerprint, unix_milli, value, org_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 
 const NanDetectedErrMsg = "NaN detected in data point, skipping entire data point"
@@ -43,6 +44,7 @@ type sample struct {
 	fingerprint uint64
 	unixMilli   int64
 	value       float64
+	orgID       string
 }
 
 func NewClickHouseExporter(logger *zap.Logger, config component.Config) (*clickhouseMeterExporter, error) {
@@ -179,6 +181,7 @@ func (c *clickhouseMeterExporter) prepareBatch(_ context.Context, md pmetric.Met
 	for i := 0; i < md.ResourceMetrics().Len(); i++ {
 		rm := md.ResourceMetrics().At(i)
 		resourceFingerprint := pkgfingerprint.NewFingerprint(pkgfingerprint.ResourceFingerprintType, pkgfingerprint.InitialOffset, rm.Resource().Attributes(), map[string]string{})
+		fromSamples := len(batch.samples)
 		for j := 0; j < rm.ScopeMetrics().Len(); j++ {
 			sm := rm.ScopeMetrics().At(j)
 			scopeFingerprint := pkgfingerprint.NewFingerprint(pkgfingerprint.ScopeFingerprintType, resourceFingerprint.Hash(), sm.Scope().Attributes(), map[string]string{
@@ -197,6 +200,12 @@ func (c *clickhouseMeterExporter) prepareBatch(_ context.Context, md pmetric.Met
 				default:
 					c.logger.Warn("unknown metric type", zap.String("metric_name", metric.Name()), zap.String("metric_type", metric.Type().String()))
 				}
+			}
+		}
+		// org_id (bylonis.org_id del resource) para las muestras de este resource
+		if orgID := orgid.FromResource(rm.Resource()); orgID != "" {
+			for _, s := range batch.samples[fromSamples:] {
+				s.orgID = orgID
 			}
 		}
 	}
@@ -236,6 +245,7 @@ func (c *clickhouseMeterExporter) writeBatch(ctx context.Context, batch *batch) 
 			sample.fingerprint,
 			sample.unixMilli,
 			sample.value,
+			sample.orgID,
 		)
 		if err != nil {
 			return err

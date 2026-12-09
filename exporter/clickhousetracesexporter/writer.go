@@ -17,6 +17,7 @@ package clickhousetracesexporter
 import (
 	"context"
 	"fmt"
+	"github.com/bylonis/bylonis-otel-collector/internal/common/orgid"
 	"strconv"
 	"strings"
 	"sync"
@@ -202,6 +203,7 @@ func (w *SpanWriter) writeIndexBatchV3(ctx context.Context, batchSpans []*SpanV3
 			span.DBOperation,
 			span.HasError,
 			span.IsRemote,
+			span.OrgID,
 		)
 		if err != nil {
 			return fmt.Errorf("could not append span to batch: %w", err)
@@ -255,6 +257,7 @@ func (w *SpanWriter) writeErrorBatchV3(ctx context.Context, batchSpans []*SpanV3
 				errorEvent.Event.AttributeMap[string(semconv.ExceptionStacktraceKey)],
 				stringToBool(errorEvent.Event.AttributeMap[string(semconv.ExceptionEscapedKey)]),
 				span.ResourcesString,
+				span.OrgID,
 			)
 			if err != nil {
 				return fmt.Errorf("could not append span to batch: %w", err)
@@ -535,6 +538,7 @@ func (w *SpanWriter) WriteResourcesV3(ctx context.Context, resourcesSeen map[int
 				resourceLabels,
 				fingerprint,
 				bucketTs,
+				orgid.FromResourceJSON(resourceLabels),
 			)
 			w.rfCache.Set(key, struct{}{}, ttlcache.DefaultTTL)
 		}
