@@ -1,0 +1,6 @@
+type: bylonis_ingest_auth
+
+status:
+  class: extension
+  stability:
+    beta: [extension]

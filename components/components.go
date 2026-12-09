@@ -9,9 +9,11 @@ import (
 	"github.com/bylonis/bylonis-otel-collector/exporter/clickhousetracesexporter"
 	"github.com/bylonis/bylonis-otel-collector/exporter/jsontypeexporter"
 	"github.com/bylonis/bylonis-otel-collector/exporter/metadataexporter"
+	"github.com/bylonis/bylonis-otel-collector/extension/bylonisingestauth"
 	bylonishealthcheckextension "github.com/bylonis/bylonis-otel-collector/extension/healthcheckextension"
 	_ "github.com/bylonis/bylonis-otel-collector/pkg/parser/grok"
 	"github.com/bylonis/bylonis-otel-collector/processor/bylonisllmpricingprocessor"
+	"github.com/bylonis/bylonis-otel-collector/processor/bylonisorgstamp"
 	"github.com/bylonis/bylonis-otel-collector/processor/bylonislogspipelineprocessor"
 	"github.com/bylonis/bylonis-otel-collector/processor/bylonisspanmetricsprocessor"
 	"github.com/bylonis/bylonis-otel-collector/processor/bylonistailsampler"
@@ -410,6 +412,7 @@ func Components() (otelcol.Factories, error) {
 		bylonistransformprocessor.NewFactory(),
 		bylonislogspipelineprocessor.NewFactory(),
 		bylonisllmpricingprocessor.NewFactory(),
+		bylonisorgstamp.NewFactory(),
 	}
 
 	connectors := []connector.Factory{
@@ -473,6 +476,7 @@ func CoreComponents(
 		healthcheckextension.NewFactory(),
 		pprofextension.NewFactory(),
 		bylonishealthcheckextension.NewFactory(),
+		bylonisingestauth.NewFactory(),
 		zpagesextension.NewFactory(),
 		azureauthextension.NewFactory(),
 	)
