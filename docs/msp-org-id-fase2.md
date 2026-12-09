@@ -18,7 +18,7 @@ El id 1007 propuesto ya existe en `bylonis_metrics`, asi que se usa el siguiente
 
 Todas son `ON CLUSTER`, idempotentes y de solo metadatos (no mutan datos). Las columnas se añaden
 antes de modificar las MVs; el `down` revierte las MVs a su query anterior y luego borra columnas.
-`distributed_signoz_*` ya no existe (lo elimina la migracion 1013 de trazas).
+Los alias distribuidos heredados de trazas ya no existen (los elimina la migracion 1013 de trazas).
 
 Orden de despliegue: **migrator primero**. Los INSERT de los exporters incluyen `org_id` (y los de
 `traces_v3_resource`/`bylonis_error_index_v2`, que no llevan lista de columnas, añaden un argumento),
