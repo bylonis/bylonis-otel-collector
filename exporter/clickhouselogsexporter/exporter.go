@@ -63,8 +63,10 @@ const (
 	insertLogsResourceSQLTemplate = `INSERT INTO %s.%s (
 		labels,
 		fingerprint,
-		seen_at_ts_bucket_start
+		seen_at_ts_bucket_start,
+		org_id
 		) VALUES (
+			?,
 			?,
 			?,
 			?
@@ -88,8 +90,10 @@ const (
 		resource,
 		scope_name,
 		scope_version,
-		scope_string
+		scope_string,
+		org_id
 		) VALUES (
+			?,
 			?,
 			?,
 			?,
@@ -131,8 +135,10 @@ const (
 		resource,
 		scope_name,
 		scope_version,
-		scope_string
+		scope_string,
+		org_id
 		) VALUES (
+			?,
 			?,
 			?,
 			?,
@@ -189,6 +195,8 @@ type Record struct {
 	bodyJSONPromoted string
 	scopeName        string
 	scopeVersion     string
+	// orgID viene del atributo de resource bylonis.org_id ('' si no existe)
+	orgID string
 	// attribute/tag maps to be appended by the single consumer
 	resourceMap attributeMap
 	scopeMap    attributeMap
@@ -630,6 +638,7 @@ func (e *clickhouseLogsExporter) pushToClickhouse(ctx context.Context, ld plog.L
 					rec.scopeName,
 					rec.scopeVersion,
 					rec.scopeMap.StringData,
+					rec.orgID,
 				)
 				if err := insertLogsStmtV2.Append(args...); err != nil {
 					return fmt.Errorf("StatementAppendLogsV2:%w", err)
@@ -654,6 +663,7 @@ producerIteration:
 			return fmt.Errorf("couldn't serialize log resource JSON: %w", err)
 		}
 		resourceJson := string(serializedRes)
+		orgID := orgIDFromResource(res)
 
 		for j := 0; j < logs.ScopeLogs().Len(); j++ {
 			scope := logs.ScopeLogs().At(j).Scope()
@@ -733,6 +743,7 @@ producerIteration:
 						bodyJSONPromoted: promoted,
 						scopeName:        scopeName,
 						scopeVersion:     scopeVersion,
+						orgID:            orgID,
 						resourceMap:      resourcesMap,
 						scopeMap:         scopeMap,
 						attrsMap:         attrsMap,
@@ -778,6 +789,7 @@ producerIteration:
 			resourceLables,
 			fingerprint,
 			bucketTs,
+			orgIDFromResourceJSON(resourceLables),
 		); err != nil {
 			return err
 		}
@@ -1070,4 +1082,27 @@ func renderInsertLogsSQLV2(includeBodyJSON bool) string {
 
 func renderInsertLogsResourceSQL(_ *Config) string {
 	return fmt.Sprintf(insertLogsResourceSQLTemplate, databaseName, distributedLogsResourceV2)
+}
+
+// orgIDFromResource devuelve el valor del atributo de resource bylonis.org_id
+// (” si no existe). El atributo lo estampa el collector ANTES de exportar, de
+// modo que tambien entra en el fingerprint del resource (ver docs/msp-org-id.md).
+func orgIDFromResource(res pcommon.Resource) string {
+	v, ok := res.Attributes().Get(constants.OrgIDResourceAttribute)
+	if !ok {
+		return ""
+	}
+	return v.AsString()
+}
+
+// orgIDFromResourceJSON extrae bylonis.org_id del JSON de labels del resource.
+func orgIDFromResourceJSON(resourceJSON string) string {
+	if !strings.Contains(resourceJSON, constants.OrgIDResourceAttribute) {
+		return ""
+	}
+	var m map[string]string
+	if err := json.Unmarshal([]byte(resourceJSON), &m); err != nil {
+		return ""
+	}
+	return m[constants.OrgIDResourceAttribute]
 }

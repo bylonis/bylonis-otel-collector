@@ -469,5 +469,6 @@ ORDER BY name ASC`,
 			},
 		},
 	},
+	orgIDLogsMigration(),
 	// Next migration id will be 2002
 }
