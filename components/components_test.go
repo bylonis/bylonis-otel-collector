@@ -18,9 +18,9 @@ func TestComponentsUseBylonisTypes(t *testing.T) {
 		types []string
 	}{
 		{keys(factories.Receivers), []string{"byloniskafkareceiver", "bylonisawsfirehose"}},
-		{keys(factories.Processors), []string{"bylonisspanmetrics", "bylonis_tail_sampling", "bylonistransform", "bylonislogspipeline", "bylonisllmpricing"}},
+		{keys(factories.Processors), []string{"bylonisspanmetrics", "bylonis_tail_sampling", "bylonistransform", "bylonislogspipeline", "bylonisllmpricing", "bylonis_org_stamp"}},
 		{keys(factories.Exporters), []string{"bylonisclickhousemeter", "bylonisclickhousemetrics", "byloniskafkaexporter", "bylonisjsontypeexporter"}},
-		{keys(factories.Extensions), []string{"bylonis_health_check"}},
+		{keys(factories.Extensions), []string{"bylonis_health_check", "bylonis_ingest_auth"}},
 		{keys(factories.Connectors), []string{"bylonismeter"}},
 	} {
 		for _, typ := range tt.types {

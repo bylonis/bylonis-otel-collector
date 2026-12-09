@@ -1,0 +1,6 @@
+type: bylonis_org_stamp
+
+status:
+  class: processor
+  stability:
+    beta: [logs, metrics, traces]
