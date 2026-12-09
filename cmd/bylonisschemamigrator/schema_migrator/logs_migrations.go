@@ -259,4 +259,5 @@ ORDER BY name ASC`,
 			},
 		},
 	},
+	orgIDLogsMigration(),
 }
