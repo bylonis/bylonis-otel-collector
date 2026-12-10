@@ -73,6 +73,14 @@ opens the WebSocket connection; the backend rejects connections without the
 token it expects (`BYLONIS_OPAMP_TOKEN`). Without it, no header is sent and the
 log says so with a warning.
 
+### Ingestion key errors
+
+`bearertokenauth` is built with a wrapper (`extension/bylonisbearertokenauth`)
+with the same type and config: a rejected request gets `invalid ingest key` or
+`missing or empty authorization header` (401 over HTTP, `Unauthenticated` over
+gRPC), never the token it sent, and an empty token is always rejected.
+`bylonis_ingest_auth` answers with the same messages.
+
 ### Upgrading from a SigNoz deployment or a version before v1.0
 
 v1.0 drops the compatibility with the upstream names that earlier versions
