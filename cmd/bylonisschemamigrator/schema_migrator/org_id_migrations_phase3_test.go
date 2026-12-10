@@ -1,11 +1,15 @@
 package schemamigrator
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	mockhouse "github.com/srikanthccv/ClickHouse-go-mock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 )
 
 func TestOrgIDKeysMigrationsRegisteredOnce(t *testing.T) {
@@ -139,4 +143,99 @@ func TestOrgIDKeysNoTableTouchedByDuplicateAlter(t *testing.T) {
 		assert.Equal(t, 1, n, tbl)
 	}
 	assert.Len(t, count, 9)
+}
+
+const metadataOrgIDInKeyQuery = "SELECT count() FROM system.columns WHERE database = 'bylonis_metrics' AND table = 'metadata' AND name = 'org_id' AND is_in_sorting_key"
+
+func TestOrgIDKeysMetricsDropSkipsWhenOrgIDInKey(t *testing.T) {
+	// #31: con la 1011 aplicada pero sin registrar, el DROP de org_id (ya en la
+	// clave) falla con "Missing columns". El DROP comprueba antes si org_id esta en
+	// la clave, tambien tras OnCluster/WithReplication (que devuelven un puntero).
+	drop := orgIDKeysMetricsMigration().UpItems[0]
+	for _, op := range []Operation{drop, drop.OnCluster("c1"), drop.OnCluster("c1").WithReplication()} {
+		skippable, ok := op.(SkippableOperation)
+		require.True(t, ok, "%T", op)
+		assert.Equal(t, metadataOrgIDInKeyQuery, skippable.SkipQuery())
+	}
+}
+
+func TestOrgIDKeysMigrationsRepeatable(t *testing.T) {
+	// Cada paso de las migraciones de fase 3 (sin down) se puede repetir en
+	// cualquier estado: ADD COLUMN IF NOT EXISTS (+ MODIFY ORDER BY con la clave
+	// final), MODIFY QUERY, o una operacion que comprueba antes el estado.
+	for _, mg := range []SchemaMigrationRecord{orgIDKeysLogsMigration(), orgIDKeysLogsV2Migration(), orgIDKeysMetricsMigration(), orgIDKeysTracesMigration()} {
+		for _, op := range mg.UpItems {
+			switch op.(type) {
+			case AlterTableAddColumnToOrderBy, AlterTableAddColumn, ModifyQueryMaterializedViewOperation:
+				sql := op.ToSQL()
+				assert.True(t, strings.Contains(sql, "IF NOT EXISTS") || strings.Contains(sql, "MODIFY QUERY"), "%d: %s", mg.MigrationID, sql)
+			default:
+				_, ok := op.(SkippableOperation)
+				assert.True(t, ok, "%d: %T no se puede repetir", mg.MigrationID, op)
+			}
+		}
+	}
+}
+
+func newSkipTestManager(t *testing.T) (*MigrationManager, interface {
+	ExpectQueryRow(string) *mockhouse.ExpectedQueryRow
+	ExpectQuery(string) *mockhouse.ExpectedQuery
+	ExpectationsWereMet() error
+}) {
+	t.Helper()
+	conn, err := mockhouse.NewClickHouseNative(nil)
+	require.NoError(t, err)
+	m, err := NewMigrationManager(WithClusterName("c1"), WithReplicationEnabled(true), WithConn(conn), WithLogger(zap.NewNop()))
+	require.NoError(t, err)
+	return m, conn
+}
+
+func countRow(n uint64) *mockhouse.Row {
+	return mockhouse.NewRow([]mockhouse.ColumnType{{Type: "UInt64", Name: "count()"}}, []any{n})
+}
+
+func TestRunOperationSkipsWhenTableIsPastIt(t *testing.T) {
+	drop := orgIDKeysMetricsMigration().UpItems[0]
+	// org_id ya en la clave: no se espera a colas ni mutaciones, no se ejecuta el
+	// DROP ni se registra nada (el mock falla ante cualquier otra llamada).
+	m, conn := newSkipTestManager(t)
+	conn.ExpectQueryRow(metadataOrgIDInKeyQuery).WillReturnRow(countRow(1))
+	require.NoError(t, m.RunOperationWithoutUpdate(context.Background(), drop, OrgIDKeysMetricsMigrationID, MetricsDB))
+	require.NoError(t, conn.ExpectationsWereMet())
+
+	m, conn = newSkipTestManager(t)
+	conn.ExpectQueryRow(metadataOrgIDInKeyQuery).WillReturnRow(countRow(1))
+	require.NoError(t, m.RunOperation(context.Background(), drop, OrgIDKeysMetricsMigrationID, MetricsDB, false))
+	require.NoError(t, conn.ExpectationsWereMet())
+}
+
+func TestRunOperationRunsWhenTableIsNotPastIt(t *testing.T) {
+	drop := orgIDKeysMetricsMigration().UpItems[0]
+	// org_id fuera de la clave (o sin columna): sigue el camino normal, que empieza
+	// buscando los hosts del cluster; aqui se corta con un error para comprobarlo.
+	stop := errors.New("hosts")
+	m, conn := newSkipTestManager(t)
+	conn.ExpectQueryRow(metadataOrgIDInKeyQuery).WillReturnRow(countRow(0))
+	conn.ExpectQuery("SELECT DISTINCT host_address, port FROM system.clusters WHERE host_address NOT IN ['localhost', '127.0.0.1', '::1'] AND cluster = $1").WithArgs("c1").WillReturnError(stop)
+	err := m.RunOperationWithoutUpdate(context.Background(), drop, OrgIDKeysMetricsMigrationID, MetricsDB)
+	require.ErrorIs(t, err, stop)
+	require.NoError(t, conn.ExpectationsWereMet())
+
+	// si la comprobacion falla, no se ejecuta nada
+	m, conn = newSkipTestManager(t)
+	conn.ExpectQueryRow(metadataOrgIDInKeyQuery).WillReturnRow(countRow(0)).WillReturnError(stop)
+	err = m.RunOperationWithoutUpdate(context.Background(), drop, OrgIDKeysMetricsMigrationID, MetricsDB)
+	require.ErrorIs(t, err, stop)
+	require.NoError(t, conn.ExpectationsWereMet())
+}
+
+func TestSkipOperationIgnoresOtherOperations(t *testing.T) {
+	// las operaciones que no son SkippableOperation no lanzan ninguna consulta
+	m, conn := newSkipTestManager(t)
+	for _, op := range orgIDKeysMetricsMigration().UpItems[1:] {
+		skip, err := m.skipOperation(context.Background(), op)
+		require.NoError(t, err)
+		assert.False(t, skip)
+	}
+	require.NoError(t, conn.ExpectationsWereMet())
 }

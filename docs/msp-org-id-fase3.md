@@ -63,9 +63,12 @@ Casos especiales:
   clave) y ClickHouse no deja meter en la clave una columna existente. La migracion 1011 hace `DROP COLUMN IF
   EXISTS org_id` y luego el ALTER de arriba. Es seguro: es una tabla derivada que los exporters repueblan al
   reportar (TTL 30 dias) y hasta ahora nada estampa org (todo `''`). `distributed_metadata` ya tiene la
-  columna y no se toca. Unico riesgo: si la migracion se interrumpe entre el DROP y el ALTER, el reintento
-  funciona; si se interrumpe DESPUES del ALTER y antes de registrarse, el reintento falla en el DROP (columna
-  ya en la clave): marcarla como aplicada a mano.
+  columna y no se toca. La 1011 se puede repetir en cualquier estado (#31): si se interrumpe DESPUES del
+  ALTER y antes de registrarse, el reintento se salta el DROP porque `org_id` ya esta en la clave (el DROP
+  comprueba `system.columns.is_in_sorting_key` antes de ejecutarse, `SkippableOperation`); el resto de pasos
+  ya eran repetibles. La 1007 y la 1015 solo hacen `ADD COLUMN IF NOT EXISTS + MODIFY ORDER BY` con la clave
+  final, `ADD COLUMN IF NOT EXISTS` y `MODIFY QUERY`, que ClickHouse acepta sin cambios cuando ya estan
+  aplicados (probado en 25.5.6 con `ON CLUSTER` y tablas Replicated).
 - **top_level_operations**: la alimentan las MVs `root_operations` y `sub_root_operations` (desde
   `bylonis_index_v3`, que ya lleva `org_id`). La migracion 1015 las modifica (`MODIFY QUERY`) para proyectar
   `org_id`; el self-join de `sub_root_operations` exige `A.org_id = B.org_id`. El down devuelve las MVs a su

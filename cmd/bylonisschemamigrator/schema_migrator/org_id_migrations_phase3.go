@@ -80,10 +80,27 @@ func (a AlterTableAddColumnToOrderBy) ToSQL() string {
 	return sql.String()
 }
 
-// AlterTableDropColumnSync es un DROP COLUMN IF EXISTS en modo sincrono. Solo se
-// usa en metrics.metadata (ver orgIDKeysMetricsMigration).
+// AlterTableDropColumnSync es un DROP COLUMN IF EXISTS en modo sincrono, la
+// primera mitad de "borrar la columna y recrearla en la clave de ordenacion".
+// Solo se usa en metrics.metadata (ver orgIDKeysMetricsMigration).
+//
+// Si la columna ya esta en la clave, la recreacion ya ocurrio (una columna de la
+// clave no se puede borrar: ClickHouse responde "Missing columns") y el DROP se
+// salta (SkippableOperation). Asi la migracion se puede repetir cuando quedo
+// aplicada pero sin registrar.
 type AlterTableDropColumnSync struct {
 	AlterTableDropColumn
+}
+
+func (a AlterTableDropColumnSync) SkipQuery() string {
+	return columnInSortingKeyQuery(a.Database, a.Table, a.Column.Name)
+}
+
+// columnInSortingKeyQuery cuenta si la columna esta en la clave de ordenacion de
+// la tabla (1) o no (0, tambien si no existe).
+func columnInSortingKeyQuery(db, table, column string) string {
+	return "SELECT count() FROM system.columns WHERE database = '" + db + "' AND table = '" + table +
+		"' AND name = '" + column + "' AND is_in_sorting_key"
 }
 
 func (a AlterTableDropColumnSync) OnCluster(cluster string) Operation {
@@ -164,6 +181,11 @@ func orgIDKeysLogsV2Migration() SchemaMigrationRecord {
 // ciclo. Es seguro: hasta ahora nada estampa org (todo ”) y es una tabla derivada
 // que los exporters repueblan al reportar (TTL 30 dias). distributed_metadata ya
 // tiene la columna y no se toca.
+//
+// Se puede repetir en cualquier estado (#31): sin aplicar, con solo el DROP, con
+// el ADD hecho o entera. El DROP se salta si org_id ya esta en la clave y el resto
+// son ADD COLUMN IF NOT EXISTS + MODIFY ORDER BY con la clave final, que ClickHouse
+// acepta sin cambios cuando ya estan aplicados.
 func orgIDKeysMetricsMigration() SchemaMigrationRecord {
 	m := OrgIDKeysMetricsMetadataTable
 	up := []Operation{
