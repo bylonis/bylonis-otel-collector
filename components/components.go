@@ -9,6 +9,7 @@ import (
 	"github.com/bylonis/bylonis-otel-collector/exporter/clickhousetracesexporter"
 	"github.com/bylonis/bylonis-otel-collector/exporter/jsontypeexporter"
 	"github.com/bylonis/bylonis-otel-collector/exporter/metadataexporter"
+	"github.com/bylonis/bylonis-otel-collector/extension/bylonisbearertokenauth"
 	"github.com/bylonis/bylonis-otel-collector/extension/bylonisingestauth"
 	bylonishealthcheckextension "github.com/bylonis/bylonis-otel-collector/extension/healthcheckextension"
 	_ "github.com/bylonis/bylonis-otel-collector/pkg/parser/grok"
@@ -52,7 +53,6 @@ import (
 	"github.com/open-telemetry/opentelemetry-collector-contrib/exporter/zipkinexporter"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/extension/azureauthextension"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/extension/basicauthextension"
-	"github.com/open-telemetry/opentelemetry-collector-contrib/extension/bearertokenauthextension"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/extension/healthcheckextension"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/extension/jaegerremotesampling"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/extension/oauth2clientauthextension"
@@ -463,7 +463,7 @@ func CoreComponents(
 	extensions = append(
 		extensions,
 		basicauthextension.NewFactory(),
-		bearertokenauthextension.NewFactory(),
+		bylonisbearertokenauth.NewFactory(), // bearertokenauth without the token in its errors
 		dockerobserver.NewFactory(),
 		ecsobserver.NewFactory(),
 		ecstaskobserver.NewFactory(),
