@@ -10,6 +10,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/bylonis/bylonis-otel-collector/constants"
 	"github.com/bylonis/bylonis-otel-collector/internal/common"
+	"github.com/bylonis/bylonis-otel-collector/internal/common/orgid"
 	"github.com/bylonis/bylonis-otel-collector/pkg/keycheck"
 	"github.com/bylonis/bylonis-otel-collector/utils"
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -47,6 +48,10 @@ type valueAccumulator struct {
 	shouldSkipFromDB func(key string) bool
 	shouldSkipUVT    func(key string) bool
 	addToUVT         func(key string, value any)
+
+	// orgID es bylonis.org_id del resource que se esta recorriendo ('' sin org);
+	// va a la columna org_id de tag_attributes_v2.
+	orgID string
 }
 
 // shouldSkipOrTrack runs the DB and UVT skip checks. When value is non-nil it also
@@ -86,7 +91,7 @@ func (va *valueAccumulator) appendValue(path string, val pcommon.Value, context 
 		if va.shouldSkipOrTrack(path, context, str) {
 			return nil
 		}
-		return va.stmt.Append(unixMilli, path, context, datatype, str, nil)
+		return va.stmt.Append(unixMilli, path, context, datatype, str, nil, va.orgID)
 	case pcommon.ValueTypeInt, pcommon.ValueTypeDouble:
 		floatVal := val.Double()
 		if val.Type() == pcommon.ValueTypeInt {
@@ -95,10 +100,10 @@ func (va *valueAccumulator) appendValue(path string, val pcommon.Value, context 
 		if va.shouldSkipOrTrack(path, context, floatVal) {
 			return nil
 		}
-		return va.stmt.Append(unixMilli, path, context, datatype, nil, floatVal)
+		return va.stmt.Append(unixMilli, path, context, datatype, nil, floatVal, va.orgID)
 	case pcommon.ValueTypeBool:
 		// Cardinality is always 2; no UVT tracking needed.
-		return va.stmt.Append(unixMilli, path, context, datatype, nil, nil)
+		return va.stmt.Append(unixMilli, path, context, datatype, nil, nil, va.orgID)
 	case pcommon.ValueTypeSlice:
 		for i := 0; i < val.Slice().Len(); i++ {
 			err := va.appendValue(path, val.Slice().At(i), context, datatype, unixMilli)
@@ -117,13 +122,13 @@ func (va *valueAccumulator) flush() error {
 
 // appendTypeSet appends all type records from ta to stmt using the given signal and context.
 // The caller is responsible for calling stmt.Send() after all type sets have been appended.
-func appendTypeSet(ta *typesAccumulator, signal, context string, stmt driver.Batch, now int64) error {
+func appendTypeSet(ta *typesAccumulator, signal, context, orgID string, stmt driver.Batch, now int64) error {
 	var iterErr error
 	ta.types.Range(func(key, value any) bool {
 		path := key.(string)
 		cs := value.(*typesConcurrentSet)
 		for _, typeStr := range cs.Keys() {
-			if err := stmt.Append(signal, context, path, typeStr, now); err != nil {
+			if err := stmt.Append(signal, context, path, typeStr, now, orgID); err != nil {
 				iterErr = err
 				return false
 			}
@@ -259,7 +264,8 @@ func (w *jsonMetadataWriter) skipUVT(key string) bool {
 }
 
 func (w *jsonMetadataWriter) Process(ctx context.Context, ld plog.Logs) error {
-	bodyTypes := &typesAccumulator{}
+	// un acumulador de tipos por org: field_keys lleva org_id en la clave
+	bodyTypes := map[string]*typesAccumulator{}
 
 	vaStmt, err := w.conn.PrepareBatch(ctx, fmt.Sprintf("INSERT INTO %s", distributedTagAttrsV2Table), driver.WithReleaseConnection())
 	if err != nil {
@@ -276,6 +282,13 @@ func (w *jsonMetadataWriter) Process(ctx context.Context, ld plog.Logs) error {
 
 	rls := ld.ResourceLogs()
 	for i := 0; i < rls.Len(); i++ {
+		orgID := orgid.FromResource(rls.At(i).Resource())
+		va.orgID = orgID
+		ta := bodyTypes[orgID]
+		if ta == nil {
+			ta = &typesAccumulator{}
+			bodyTypes[orgID] = ta
+		}
 		sls := rls.At(i).ScopeLogs()
 		for j := 0; j < sls.Len(); j++ {
 			logs := sls.At(j).LogRecords()
@@ -291,7 +304,7 @@ func (w *jsonMetadataWriter) Process(ctx context.Context, ld plog.Logs) error {
 					w.logger.Error("body expected to be map", zap.String("body.type", val.Type().String()))
 					continue
 				}
-				if err := w.walkNode(ctx, "", val, 0, utils.TagTypeBodyField, ts.AsTime().UnixMilli(), bodyTypes, va); err != nil {
+				if err := w.walkNode(ctx, "", val, 0, utils.TagTypeBodyField, ts.AsTime().UnixMilli(), ta, va); err != nil {
 					w.logger.Error("json walk failed", zap.String("source", string(utils.TagTypeBodyField)), zap.Error(err))
 				} else {
 					w.logsProcessed.Add(ctx, 1)
@@ -307,16 +320,19 @@ func (w *jsonMetadataWriter) Process(ctx context.Context, ld plog.Logs) error {
 }
 
 // flushTypeSet writes all path-type records for the body source to distributed_json_path_types.
-func (w *jsonMetadataWriter) flushTypeSet(ctx context.Context, ta *typesAccumulator) error {
-	sql := fmt.Sprintf("INSERT INTO %s (signal, field_context, %s, %s, last_seen) VALUES (?, ?, ?, ?, ?)", distributedFieldKeysTable, constants.FieldKeysTableNameColumn, constants.FieldKeysTableDataTypeColumn)
+func (w *jsonMetadataWriter) flushTypeSet(ctx context.Context, tas map[string]*typesAccumulator) error {
+	sql := fmt.Sprintf("INSERT INTO %s (signal, field_context, %s, %s, last_seen, %s) VALUES (?, ?, ?, ?, ?, ?)", distributedFieldKeysTable, constants.FieldKeysTableNameColumn, constants.FieldKeysTableDataTypeColumn, constants.OrgIDColumn)
 	stmt, err := w.conn.PrepareBatch(ctx, sql, driver.WithReleaseConnection())
 	if err != nil {
 		return fmt.Errorf("failed to prepare path types batch: %w", err)
 	}
 	defer stmt.Close()
 
-	if err := appendTypeSet(ta, pipeline.SignalLogs.String(), string(utils.TagTypeBodyField), stmt, time.Now().UnixNano()); err != nil {
-		return fmt.Errorf("failed to append to path types batch: %w", err)
+	now := time.Now().UnixNano()
+	for orgID, ta := range tas {
+		if err := appendTypeSet(ta, pipeline.SignalLogs.String(), string(utils.TagTypeBodyField), orgID, stmt, now); err != nil {
+			return fmt.Errorf("failed to append to path types batch: %w", err)
+		}
 	}
 	return stmt.Send()
 }

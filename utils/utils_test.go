@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"github.com/stretchr/testify/assert"
 	"testing"
 )
 
@@ -68,4 +69,12 @@ func TestToLookUpMap_Int(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOrgScopedKey(t *testing.T) {
+	assert.Equal(t, "k", OrgScopedKey("", "k"))
+	assert.NotEqual(t, OrgScopedKey("a", "k"), OrgScopedKey("b", "k"))
+	assert.NotEqual(t, OrgScopedKey("a", "k"), "k")
+	// sin colisiones por concatenacion
+	assert.NotEqual(t, OrgScopedKey("a", "bk"), OrgScopedKey("ab", "k"))
 }

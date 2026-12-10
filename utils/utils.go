@@ -129,3 +129,14 @@ func ToLookUpMap[T comparable](s []T) map[T]struct{} {
 	}
 	return lookUp
 }
+
+// OrgScopedKey prefija una clave de cache en memoria con la org (EPIC MSP). Con
+// org vacia devuelve la clave tal cual (comportamiento anterior). Las caches de
+// "claves ya vistas" deben usarla: si no, la segunda org con la misma clave no
+// insertaria sus filas en las tablas de claves/atributos.
+func OrgScopedKey(orgID, key string) string {
+	if orgID == "" {
+		return key
+	}
+	return orgID + "\x00" + key
+}

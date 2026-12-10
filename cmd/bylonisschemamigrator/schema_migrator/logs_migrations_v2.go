@@ -470,5 +470,7 @@ ORDER BY name ASC`,
 		},
 	},
 	orgIDLogsMigration(),
-	// Next migration id will be 2002
+	orgIDKeysLogsMigration(),
+	orgIDKeysLogsV2Migration(),
+	// Next migration id will be 2003
 }

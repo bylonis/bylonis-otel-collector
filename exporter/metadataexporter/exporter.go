@@ -8,6 +8,7 @@ import (
 
 	clickhouse "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/bylonis/bylonis-otel-collector/internal/common/orgid"
 	"github.com/bylonis/bylonis-otel-collector/utils"
 	"github.com/bylonis/bylonis-otel-collector/utils/fingerprint"
 	"github.com/bylonis/bylonis-otel-collector/utils/flatten"
@@ -76,6 +77,8 @@ type writeToStatementBatchRecord struct {
 	rAttrs                 map[string]any
 	attrs                  map[string]any
 	roundedSixHrsUnixMilli int64
+	// orgID es bylonis.org_id del resource ('' si no existe); va a la columna org_id
+	orgID string
 }
 
 func flattenJSONToStringMap(data map[string]any) map[string]string {
@@ -616,6 +619,7 @@ func (e *metadataExporter) writeToStatementBatch(ctx context.Context, stmt drive
 				nr.fprint,
 				flattenJSONToStringMap(nr.rAttrs),
 				flattenJSONToStringMap(nr.attrs),
+				nr.orgID,
 			)
 		}
 
@@ -710,6 +714,7 @@ func (e *metadataExporter) PushTraces(ctx context.Context, td ptrace.Traces) err
 		})
 		flattenedResourceAttrs := flatten.FlattenJSON(resourceAttrs, "")
 		resourceFingerprint := fingerprint.FingerprintHash(flattenedResourceAttrs)
+		orgID := orgid.FromResource(rs.Resource())
 
 		scopeSpans := rs.ScopeSpans()
 		for j := 0; j < scopeSpans.Len(); j++ {
@@ -741,6 +746,7 @@ func (e *metadataExporter) PushTraces(ctx context.Context, td ptrace.Traces) err
 					rAttrs:                 flattenedResourceAttrs,
 					attrs:                  filteredSpanAttrs,
 					roundedSixHrsUnixMilli: roundedSixHrsUnixMilli,
+					orgID:                  orgID,
 				})
 			}
 		}
@@ -779,6 +785,7 @@ func (e *metadataExporter) PushMetrics(ctx context.Context, md pmetric.Metrics) 
 		})
 		flattenedResourceAttrs := flatten.FlattenJSON(resourceAttrs, "")
 		resourceFingerprint := fingerprint.FingerprintHash(flattenedResourceAttrs)
+		orgID := orgid.FromResource(rm.Resource())
 
 		scopeMetrics := rm.ScopeMetrics()
 		for j := 0; j < scopeMetrics.Len(); j++ {
@@ -837,6 +844,7 @@ func (e *metadataExporter) PushMetrics(ctx context.Context, md pmetric.Metrics) 
 						rAttrs:                 flattenedResourceAttrs,
 						attrs:                  flattenedMetricAttrs,
 						roundedSixHrsUnixMilli: roundedSixHrsUnixMilli,
+						orgID:                  orgID,
 					})
 
 				}

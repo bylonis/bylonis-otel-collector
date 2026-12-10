@@ -600,17 +600,17 @@ func (e *clickhouseLogsExporter) pushToClickhouse(ctx context.Context, ld plog.L
 					return nil
 				}
 				// tags for resource/scope/attrs
-				if err := e.addAttrsToTagStatement(tagStatementV2, attributeKeysStmt, resourceKeysStmt, utils.TagTypeResource, rec.resourceMap, shouldSkipKeys); err != nil {
+				if err := e.addAttrsToTagStatement(tagStatementV2, attributeKeysStmt, resourceKeysStmt, utils.TagTypeResource, rec.resourceMap, shouldSkipKeys, rec.orgID); err != nil {
 					return err
 				}
-				if err := e.addAttrsToTagStatement(tagStatementV2, attributeKeysStmt, resourceKeysStmt, utils.TagTypeScope, rec.scopeMap, shouldSkipKeys); err != nil {
+				if err := e.addAttrsToTagStatement(tagStatementV2, attributeKeysStmt, resourceKeysStmt, utils.TagTypeScope, rec.scopeMap, shouldSkipKeys, rec.orgID); err != nil {
 					return err
 				}
-				if err := e.addAttrsToTagStatement(tagStatementV2, attributeKeysStmt, resourceKeysStmt, utils.TagTypeAttribute, rec.attrsMap, shouldSkipKeys); err != nil {
+				if err := e.addAttrsToTagStatement(tagStatementV2, attributeKeysStmt, resourceKeysStmt, utils.TagTypeAttribute, rec.attrsMap, shouldSkipKeys, rec.orgID); err != nil {
 					return err
 				}
 				// log fields
-				_ = e.addAttrsToTagStatement(tagStatementV2, attributeKeysStmt, resourceKeysStmt, utils.TagTypeLogField, rec.logFields, shouldSkipKeys)
+				_ = e.addAttrsToTagStatement(tagStatementV2, attributeKeysStmt, resourceKeysStmt, utils.TagTypeLogField, rec.logFields, shouldSkipKeys, rec.orgID)
 
 				// append main log row
 				args := []any{
@@ -897,11 +897,13 @@ func (e *clickhouseLogsExporter) addAttrsToAttributeKeysStatement(
 	key string,
 	tagType utils.TagType,
 	datatype utils.FieldDataType,
+	orgID string,
 ) {
 	if keycheck.IsRandomKey(key) {
 		return
 	}
-	cacheKey := utils.MakeKeyForAttributeKeys(key, tagType, datatype)
+	// la cache incluye la org: sin ella la segunda org no insertaria sus claves
+	cacheKey := utils.OrgScopedKey(orgID, utils.MakeKeyForAttributeKeys(key, tagType, datatype))
 	// skip if the key is already present
 	if item := e.keysCache.Get(cacheKey); item != nil {
 		e.logger.Debug("key already present in cache, skipping", zap.String("key", key))
@@ -914,12 +916,14 @@ func (e *clickhouseLogsExporter) addAttrsToAttributeKeysStatement(
 		_ = resourceKeysStmt.Append(
 			key,
 			datatype,
+			orgID,
 		)
 	case utils.TagTypeAttribute:
 		// TODO: handle error
 		_ = attributeKeysStmt.Append(
 			key,
 			datatype,
+			orgID,
 		)
 	}
 	e.keysCache.Set(cacheKey, struct{}{}, ttlcache.DefaultTTL)
@@ -932,13 +936,14 @@ func (e *clickhouseLogsExporter) addAttrsToTagStatement(
 	tagType utils.TagType,
 	attrs attributeMap,
 	shouldSkipKeys map[string]shouldSkipKey,
+	orgID string,
 ) error {
 	unixMilli := (time.Now().UnixMilli() / 3600000) * 3600000
 	for attrKey, attrVal := range attrs.StringData {
 		if keycheck.IsRandomKey(attrKey) {
 			continue
 		}
-		e.addAttrsToAttributeKeysStatement(attributeKeysStmt, resourceKeysStmt, attrKey, tagType, utils.FieldDataTypeString)
+		e.addAttrsToAttributeKeysStatement(attributeKeysStmt, resourceKeysStmt, attrKey, tagType, utils.FieldDataTypeString, orgID)
 		if len(attrVal) > common.MaxAttributeValueLength {
 			e.logger.Debug("attribute value length exceeds the limit", zap.String("key", attrKey))
 			continue
@@ -956,6 +961,7 @@ func (e *clickhouseLogsExporter) addAttrsToTagStatement(
 			utils.FieldDataTypeString,
 			attrVal,
 			nil,
+			orgID,
 		)
 		if err != nil {
 			return fmt.Errorf("could not append string attribute to batch, err: %w", err)
@@ -966,7 +972,7 @@ func (e *clickhouseLogsExporter) addAttrsToTagStatement(
 		if keycheck.IsRandomKey(numKey) {
 			continue
 		}
-		e.addAttrsToAttributeKeysStatement(attributeKeysStmt, resourceKeysStmt, numKey, tagType, utils.FieldDataTypeFloat64)
+		e.addAttrsToAttributeKeysStatement(attributeKeysStmt, resourceKeysStmt, numKey, tagType, utils.FieldDataTypeFloat64, orgID)
 		key := utils.MakeKeyForAttributeKeys(numKey, tagType, utils.FieldDataTypeFloat64)
 		if _, ok := shouldSkipKeys[key]; ok {
 			e.logger.Debug("key has been skipped", zap.String("key", key))
@@ -979,6 +985,7 @@ func (e *clickhouseLogsExporter) addAttrsToTagStatement(
 			utils.FieldDataTypeFloat64,
 			nil,
 			numVal,
+			orgID,
 		)
 		if err != nil {
 			return fmt.Errorf("could not append number attribute to batch, err: %w", err)
@@ -988,7 +995,7 @@ func (e *clickhouseLogsExporter) addAttrsToTagStatement(
 		if keycheck.IsRandomKey(boolKey) {
 			continue
 		}
-		e.addAttrsToAttributeKeysStatement(attributeKeysStmt, resourceKeysStmt, boolKey, tagType, utils.FieldDataTypeBool)
+		e.addAttrsToAttributeKeysStatement(attributeKeysStmt, resourceKeysStmt, boolKey, tagType, utils.FieldDataTypeBool, orgID)
 
 		key := utils.MakeKeyForAttributeKeys(boolKey, tagType, utils.FieldDataTypeBool)
 		if _, ok := shouldSkipKeys[key]; ok {
@@ -1003,6 +1010,7 @@ func (e *clickhouseLogsExporter) addAttrsToTagStatement(
 			utils.FieldDataTypeBool,
 			nil,
 			nil,
+			orgID,
 		)
 		if err != nil {
 			return fmt.Errorf("could not append bool attribute to batch, err: %w", err)

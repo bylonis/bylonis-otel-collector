@@ -35,6 +35,9 @@ asi que un collector nuevo contra un esquema sin migrar falla al preparar el bat
 
 ## 3. Tablas de claves/atributos: evaluacion
 
+> Resuelto en la fase 3 (`docs/msp-org-id-fase3.md`): ClickHouse SI permite añadir una columna nueva al final del
+> ORDER BY en el mismo ALTER que la crea, asi que no hacen falta tablas `_v2`. Lo de abajo es el analisis original.
+
 No se tocan en esta fase. Su ORDER BY es (nombre, tipo, valor...) sin fingerprint, asi que dos orgs con la
 misma clave colapsan en una fila de `ReplacingMergeTree`:
 
