@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -98,93 +99,86 @@ func (cmd *syncCheck) Run(ctx context.Context) error {
 	return nil
 }
 
+// Check returns nil when every sync migration of every database is finished.
+// It checks all of them, not only the last one of each list (see
+// pendingMigrations).
 func (cmd *syncCheck) Check(ctx context.Context) error {
-	tracesLastSyncMigrationID, err := cmd.getLastSyncMigration(schemamigrator.TracesMigrations)
-	if err == nil {
-		ok, err := cmd.migrationManager.CheckMigrationStatus(ctx, schemamigrator.TracesDB, tracesLastSyncMigrationID, schemamigrator.FinishedStatus)
-		if err != nil {
-			return err
-		}
+	return checkMigrationsFinished(ctx, cmd.migrationManager, migrationsToCheck(), cmd.migrationManager.IsSync, "sync")
+}
 
-		if !ok {
-			return fmt.Errorf("migration with ID %d for database '%s' has not been completed", tracesLastSyncMigrationID, schemamigrator.TracesDB)
-		}
-	}
+// migrationStatusChecker is the part of the migration manager the checks use.
+type migrationStatusChecker interface {
+	CheckMigrationStatus(ctx context.Context, db string, migrationID uint64, status string) (bool, error)
+}
 
+// databaseMigrations is the list of migrations of a database.
+type databaseMigrations struct {
+	db         string
+	migrations []schemamigrator.SchemaMigrationRecord
+}
+
+// migrationsToCheck returns, per database, the same lists `migrate sync up` and
+// `migrate async up` apply. The logs list follows ENABLE_LOGS_MIGRATIONS_V2 as
+// in the migrator: by default (v1 list) the logs v2 migrations (2001, 2002) are
+// never applied, so they are not checked either.
+func migrationsToCheck() []databaseMigrations {
 	logsMigrations := schemamigrator.LogsMigrations
 	if constants.EnableLogsMigrationsV2 {
 		logsMigrations = schemamigrator.LogsMigrationsV2
 	}
 
-	logsLastSyncMigrationID, err := cmd.getLastSyncMigration(logsMigrations)
-	if err == nil {
-		ok, err := cmd.migrationManager.CheckMigrationStatus(ctx, schemamigrator.LogsDB, logsLastSyncMigrationID, schemamigrator.FinishedStatus)
-		if err != nil {
-			return err
-		}
-
-		if !ok {
-			return fmt.Errorf("migration with ID %d for database '%s' has not been completed", logsLastSyncMigrationID, schemamigrator.LogsDB)
-		}
+	return []databaseMigrations{
+		{db: schemamigrator.TracesDB, migrations: schemamigrator.TracesMigrations},
+		{db: schemamigrator.LogsDB, migrations: logsMigrations},
+		{db: schemamigrator.MetricsDB, migrations: schemamigrator.MetricsMigrations},
+		{db: schemamigrator.MetadataDB, migrations: schemamigrator.MetadataMigrations},
+		{db: schemamigrator.AnalyticsDB, migrations: schemamigrator.AnalyticsMigrations},
+		{db: schemamigrator.MeterDB, migrations: schemamigrator.MeterMigrations},
 	}
-
-	metricsLastSyncMigrationID, err := cmd.getLastSyncMigration(schemamigrator.MetricsMigrations)
-	if err == nil {
-		ok, err := cmd.migrationManager.CheckMigrationStatus(ctx, schemamigrator.MetricsDB, metricsLastSyncMigrationID, schemamigrator.FinishedStatus)
-		if err != nil {
-			return err
-		}
-
-		if !ok {
-			return fmt.Errorf("migration with ID %d for database '%s' has not been completed", metricsLastSyncMigrationID, schemamigrator.MetricsDB)
-		}
-	}
-
-	metadataLastSyncMigrationID, err := cmd.getLastSyncMigration(schemamigrator.MetadataMigrations)
-	if err == nil {
-		ok, err := cmd.migrationManager.CheckMigrationStatus(ctx, schemamigrator.MetadataDB, metadataLastSyncMigrationID, schemamigrator.FinishedStatus)
-		if err != nil {
-			return err
-		}
-
-		if !ok {
-			return fmt.Errorf("migration with ID %d for database '%s' has not been completed", metadataLastSyncMigrationID, schemamigrator.MetadataDB)
-		}
-	}
-
-	analyticsLastSyncMigrationID, err := cmd.getLastSyncMigration(schemamigrator.AnalyticsMigrations)
-	if err == nil {
-		ok, err := cmd.migrationManager.CheckMigrationStatus(ctx, schemamigrator.AnalyticsDB, analyticsLastSyncMigrationID, schemamigrator.FinishedStatus)
-		if err != nil {
-			return err
-		}
-
-		if !ok {
-			return fmt.Errorf("migration with ID %d for database '%s' has not been completed", analyticsLastSyncMigrationID, schemamigrator.AnalyticsDB)
-		}
-	}
-
-	meterLastSyncMigrationID, err := cmd.getLastSyncMigration(schemamigrator.MeterMigrations)
-	if err == nil {
-		ok, err := cmd.migrationManager.CheckMigrationStatus(ctx, schemamigrator.MeterDB, meterLastSyncMigrationID, schemamigrator.FinishedStatus)
-		if err != nil {
-			return err
-		}
-
-		if !ok {
-			return fmt.Errorf("migration with ID %d for database '%s' has not been completed", meterLastSyncMigrationID, schemamigrator.MeterDB)
-		}
-	}
-
-	return nil
 }
 
-func (cmd *syncCheck) getLastSyncMigration(migrations []schemamigrator.SchemaMigrationRecord) (uint64, error) {
-	for i := len(migrations) - 1; i >= 0; i-- {
-		if cmd.migrationManager.IsSync(migrations[i]) {
-			return migrations[i].MigrationID, nil
+// checkMigrationsFinished returns an error naming, for each database, the
+// migrations selected by include (sync or async ones) that are not finished.
+func checkMigrationsFinished(ctx context.Context, checker migrationStatusChecker, dbs []databaseMigrations, include func(schemamigrator.SchemaMigrationRecord) bool, kind string) error {
+	var errs []error
+	for _, d := range dbs {
+		pending, err := pendingMigrations(ctx, checker, d.db, d.migrations, include)
+		if err != nil {
+			return err
+		}
+		if len(pending) > 0 {
+			errs = append(errs, fmt.Errorf("%s migrations %v for database '%s' have not been completed", kind, pending, d.db))
 		}
 	}
 
-	return 0, fmt.Errorf("no sync migration found")
+	return errors.Join(errs...)
+}
+
+// pendingMigrations returns, sorted by id, the migrations selected by include
+// that are not finished in db. It looks at every one of them: the order of a
+// list is not the order of its ids (MetricsMigrations ends with the capacity
+// migrations 1008 and 1009, appended in an init() after 1011), and a
+// migration in the middle can be missing too.
+func pendingMigrations(ctx context.Context, checker migrationStatusChecker, db string, migrations []schemamigrator.SchemaMigrationRecord, include func(schemamigrator.SchemaMigrationRecord) bool) ([]uint64, error) {
+	ids := make([]uint64, 0, len(migrations))
+	for _, migration := range migrations {
+		if include(migration) {
+			ids = append(ids, migration.MigrationID)
+		}
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+
+	var pending []uint64
+	for _, id := range ids {
+		ok, err := checker.CheckMigrationStatus(ctx, db, id, schemamigrator.FinishedStatus)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			pending = append(pending, id)
+		}
+	}
+
+	return pending, nil
 }
