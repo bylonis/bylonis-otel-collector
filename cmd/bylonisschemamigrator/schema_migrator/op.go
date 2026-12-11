@@ -38,3 +38,16 @@ type Operation interface {
 	// If false, the operation will follow the default sync/async logic based on IsMutation, IsIdempotent, and IsLightweight values
 	ForceMigrate() bool
 }
+
+// SkippableOperation is implemented by operations that cannot simply be
+// repeated in every state of the table, so the migrator can tell whether the
+// table is already past them before running them (for example, the DROP of a
+// column that a later step of the same migration puts back in the sorting key).
+// A migration can be applied and not recorded (the migrator dies before the
+// record lands), and is then run again from its first operation.
+type SkippableOperation interface {
+	// SkipQuery returns a query with a single UInt64 result (a count()): when
+	// it is not 0 the operation is not run. It runs on the migrator's
+	// connection, before waiting for mutations or queues.
+	SkipQuery() string
+}

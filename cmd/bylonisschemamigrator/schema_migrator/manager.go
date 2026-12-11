@@ -955,8 +955,31 @@ func (m *MigrationManager) updateMigrationEntry(ctx context.Context, db string, 
 	return m.conn.Exec(ctx, query, status, err, time.Now().UTC().Format("2006-01-02 15:04:05"), migrationID)
 }
 
+// skipOperation tells whether a SkippableOperation must not run because the
+// table is already past it. Skipping does not record anything: the caller
+// records the migration as it does after the rest of its operations.
+func (m *MigrationManager) skipOperation(ctx context.Context, operation Operation) (bool, error) {
+	skippable, ok := operation.(SkippableOperation)
+	if !ok {
+		return false, nil
+	}
+	query := skippable.SkipQuery()
+	var count uint64
+	if err := m.conn.QueryRow(ctx, query).Scan(&count); err != nil {
+		return false, fmt.Errorf("checking whether to skip the operation: %w", err)
+	}
+	if count > 0 {
+		m.logger.Info("Skipping operation, the table is already past it", zap.String("check", query), zap.String("sql", operation.ToSQL()))
+		return true, nil
+	}
+	return false, nil
+}
+
 func (m *MigrationManager) RunOperation(ctx context.Context, operation Operation, migrationID uint64, database string, skipStatusUpdate bool) error {
 	m.logger.Info("Running operation", zap.Uint64("migration_id", migrationID), zap.String("database", database), zap.Bool("skip_status_update", skipStatusUpdate))
+	if skip, err := m.skipOperation(ctx, operation); err != nil || skip {
+		return err
+	}
 	start := time.Now()
 	var sql string
 	if m.clusterName != "" {
@@ -1042,6 +1065,9 @@ func (m *MigrationManager) RunOperation(ctx context.Context, operation Operation
 
 func (m *MigrationManager) RunOperationWithoutUpdate(ctx context.Context, operation Operation, migrationID uint64, database string) error {
 	m.logger.Info("Running operation", zap.Uint64("migration_id", migrationID), zap.String("database", database))
+	if skip, err := m.skipOperation(ctx, operation); err != nil || skip {
+		return err
+	}
 	start := time.Now()
 
 	var sql string
