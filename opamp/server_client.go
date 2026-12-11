@@ -139,6 +139,13 @@ func (s *serverClient) createAgentDescription() *protobufs.AgentDescription {
 	}
 }
 
+// agentCapabilities are the capabilities the collector reports to the OpAMP server.
+const agentCapabilities = protobufs.AgentCapabilities_AgentCapabilities_ReportsStatus |
+	protobufs.AgentCapabilities_AgentCapabilities_AcceptsRemoteConfig |
+	protobufs.AgentCapabilities_AgentCapabilities_ReportsRemoteConfig |
+	protobufs.AgentCapabilities_AgentCapabilities_ReportsEffectiveConfig |
+	protobufs.AgentCapabilities_AgentCapabilities_ReportsHealth
+
 // Start starts the Opamp client
 // It connects to the Opamp server and starts the Opamp client
 func (s *serverClient) Start(ctx context.Context) error {
@@ -182,16 +189,19 @@ func (s *serverClient) Start(ctx context.Context) error {
 			},
 			OnMessage: s.onMessageFuncHandler,
 		},
-		Capabilities: protobufs.AgentCapabilities_AgentCapabilities_ReportsStatus |
-			protobufs.AgentCapabilities_AgentCapabilities_AcceptsRemoteConfig |
-			protobufs.AgentCapabilities_AgentCapabilities_ReportsRemoteConfig |
-			protobufs.AgentCapabilities_AgentCapabilities_ReportsEffectiveConfig |
-			protobufs.AgentCapabilities_AgentCapabilities_ReportsHealth,
 	}
 
+	// The health goes first: the client refuses the ReportsHealth capability while it has no health to report.
 	err := s.opampClient.SetHealth(&protobufs.ComponentHealth{Healthy: false})
 	if err != nil {
 		return err
+	}
+
+	// The capabilities are set on the client before Start, not in StartSettings.Capabilities: that field is
+	// deprecated, and the client logs an error on every start when it is used (#36).
+	capabilities := agentCapabilities
+	if err := s.opampClient.SetCapabilities(&capabilities); err != nil {
+		return fmt.Errorf("failed to set the OpAMP capabilities: %w", err)
 	}
 
 	// Apply the noop config before connecting (#23). The server may send the remote config as soon as the client
