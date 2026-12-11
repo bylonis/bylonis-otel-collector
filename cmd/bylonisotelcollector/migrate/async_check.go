@@ -3,13 +3,11 @@ package migrate
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/bylonis/bylonis-otel-collector/cmd/bylonisotelcollector/config"
 	schemamigrator "github.com/bylonis/bylonis-otel-collector/cmd/bylonisschemamigrator/schema_migrator"
-	"github.com/bylonis/bylonis-otel-collector/constants"
 	"github.com/cenkalti/backoff/v4"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
@@ -28,7 +26,7 @@ func registerAsyncCheck(parentCmd *cobra.Command, logger *zap.Logger) {
 		Short:        "Checks the status of async migrations for the store by checking the status of async migrations in the migration table.",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			check, err := newAsyncCheck(config.Clickhouse.DSN, config.Clickhouse.Cluster, config.Clickhouse.Replication, config.MigrateSyncCheck.Timeout, logger)
+			check, err := newAsyncCheck(config.Clickhouse.DSN, config.Clickhouse.Cluster, config.Clickhouse.Replication, config.MigrateAsyncCheck.Timeout, logger)
 			if err != nil {
 				return err
 			}
@@ -87,10 +85,10 @@ func (cmd *asyncCheck) Run(ctx context.Context) error {
 			break
 		}
 
-		cmd.logger.Info("Error occurred while checking for sync migrations to complete, retrying", zap.Error(err))
+		cmd.logger.Info("Error occurred while checking for async migrations to complete, retrying", zap.Error(err))
 		nextBackOff := backoff.NextBackOff()
 		if nextBackOff == backoff.Stop {
-			return errors.New("timed out waiting for sync migrations to complete within the configured timeout")
+			return errors.New("timed out waiting for async migrations to complete within the configured timeout")
 		}
 		time.Sleep(nextBackOff)
 	}
@@ -98,96 +96,10 @@ func (cmd *asyncCheck) Run(ctx context.Context) error {
 	return nil
 }
 
+// Check returns nil when every async migration of every database is finished.
+// Async migrations run in the background after the collector has started (a
+// backfill can take long), so nothing waits on this check before starting:
+// it answers whether the background migrations are done.
 func (cmd *asyncCheck) Check(ctx context.Context) error {
-	tracesLastMigrationID, err := cmd.getLastAsyncMigration(schemamigrator.TracesMigrations)
-	if err == nil {
-		ok, err := cmd.migrationManager.CheckMigrationStatus(ctx, schemamigrator.TracesDB, tracesLastMigrationID, schemamigrator.FinishedStatus)
-		if err != nil {
-			return err
-		}
-
-		if !ok {
-			return fmt.Errorf("migration with ID %d for database '%s' has not been completed", tracesLastMigrationID, schemamigrator.TracesDB)
-		}
-	}
-
-	logsMigrations := schemamigrator.LogsMigrations
-	if constants.EnableLogsMigrationsV2 {
-		logsMigrations = schemamigrator.LogsMigrationsV2
-	}
-
-	logsLastMigrationID, err := cmd.getLastAsyncMigration(logsMigrations)
-	if err == nil {
-		ok, err := cmd.migrationManager.CheckMigrationStatus(ctx, schemamigrator.LogsDB, logsLastMigrationID, schemamigrator.FinishedStatus)
-		if err != nil {
-			return err
-		}
-
-		if !ok {
-			return fmt.Errorf("migration with ID %d for database '%s' has not been completed", logsLastMigrationID, schemamigrator.LogsDB)
-		}
-	}
-
-	metricsLastMigrationID, err := cmd.getLastAsyncMigration(schemamigrator.MetricsMigrations)
-	if err == nil {
-		ok, err := cmd.migrationManager.CheckMigrationStatus(ctx, schemamigrator.MetricsDB, metricsLastMigrationID, schemamigrator.FinishedStatus)
-		if err != nil {
-			return err
-		}
-
-		if !ok {
-			return fmt.Errorf("migration with ID %d for database '%s' has not been completed", metricsLastMigrationID, schemamigrator.MetricsDB)
-		}
-	}
-
-	metadataLastMigrationID, err := cmd.getLastAsyncMigration(schemamigrator.MetadataMigrations)
-	if err == nil {
-		ok, err := cmd.migrationManager.CheckMigrationStatus(ctx, schemamigrator.MetadataDB, metadataLastMigrationID, schemamigrator.FinishedStatus)
-		if err != nil {
-			return err
-		}
-
-		if !ok {
-			return fmt.Errorf("migration with ID %d for database '%s' has not been completed", metadataLastMigrationID, schemamigrator.MetadataDB)
-		}
-		return err
-	}
-
-	analyticsLastMigrationID, err := cmd.getLastAsyncMigration(schemamigrator.AnalyticsMigrations)
-	if err == nil {
-		ok, err := cmd.migrationManager.CheckMigrationStatus(ctx, schemamigrator.AnalyticsDB, analyticsLastMigrationID, schemamigrator.FinishedStatus)
-		if err != nil {
-			return err
-		}
-
-		if !ok {
-			return fmt.Errorf("migration with ID %d for database '%s' has not been completed", analyticsLastMigrationID, schemamigrator.AnalyticsDB)
-		}
-		return err
-	}
-
-	meterLastMigrationID, err := cmd.getLastAsyncMigration(schemamigrator.MeterMigrations)
-	if err == nil {
-		ok, err := cmd.migrationManager.CheckMigrationStatus(ctx, schemamigrator.MeterDB, meterLastMigrationID, schemamigrator.FinishedStatus)
-		if err != nil {
-			return err
-		}
-
-		if !ok {
-			return fmt.Errorf("migration with ID %d for database '%s' has not been completed", meterLastMigrationID, schemamigrator.MeterDB)
-		}
-		return err
-	}
-
-	return nil
-}
-
-func (cmd *asyncCheck) getLastAsyncMigration(migrations []schemamigrator.SchemaMigrationRecord) (uint64, error) {
-	for i := len(migrations) - 1; i >= 0; i-- {
-		if cmd.migrationManager.IsAsync(migrations[i]) {
-			return migrations[i].MigrationID, nil
-		}
-	}
-
-	return 0, fmt.Errorf("no async migrations found")
+	return checkMigrationsFinished(ctx, cmd.migrationManager, migrationsToCheck(), cmd.migrationManager.IsAsync, "async")
 }
