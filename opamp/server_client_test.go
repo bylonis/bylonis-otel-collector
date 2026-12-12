@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestNewClient(t *testing.T) {
@@ -33,7 +35,11 @@ func TestNewClient(t *testing.T) {
 		authorization.Store(r.Header.Get("Authorization"))
 	}
 
+	var capabilities atomic.Uint64
 	srv.OnMessage = func(msg *protobufs.AgentToServer) *protobufs.ServerToAgent {
+		if atomic.LoadInt64(&connected) == 0 {
+			capabilities.Store(msg.GetCapabilities())
+		}
 		fileContents, err := os.ReadFile("testdata/coll-config-path-changed.yaml")
 		assert.NoError(t, err)
 		atomic.AddInt64(&connected, 1)
@@ -55,7 +61,8 @@ func TestNewClient(t *testing.T) {
 		return resp
 	}
 
-	logger := zap.NewNop()
+	core, logs := observer.New(zapcore.DebugLevel)
+	logger := zap.New(core)
 	cnt := 0
 	reloadFunc := func(contents []byte) error {
 		cnt++
@@ -106,6 +113,15 @@ func TestNewClient(t *testing.T) {
 
 	// The token goes in the WebSocket upgrade request.
 	assert.Equal(t, "Bearer test-opamp-token", authorization.Load())
+
+	// The server gets the capabilities in the first message, set with SetCapabilities and not with the deprecated
+	// StartSettings.Capabilities, which made the client log an error on every start (#36).
+	assert.Equal(t, uint64(protobufs.AgentCapabilities_AgentCapabilities_ReportsStatus|
+		protobufs.AgentCapabilities_AgentCapabilities_AcceptsRemoteConfig|
+		protobufs.AgentCapabilities_AgentCapabilities_ReportsRemoteConfig|
+		protobufs.AgentCapabilities_AgentCapabilities_ReportsEffectiveConfig|
+		protobufs.AgentCapabilities_AgentCapabilities_ReportsHealth), capabilities.Load())
+	assert.Empty(t, logs.FilterMessageSnippet("apabilities").All(), "no log about the capabilities")
 }
 
 func TestAuthHeader(t *testing.T) {

@@ -51,6 +51,8 @@ func (c *instantRemoteConfigClient) SetAgentDescription(*protobufs.AgentDescript
 
 func (c *instantRemoteConfigClient) SetHealth(*protobufs.ComponentHealth) error { return nil }
 
+func (c *instantRemoteConfigClient) SetCapabilities(*protobufs.AgentCapabilities) error { return nil }
+
 func (c *instantRemoteConfigClient) SetRemoteConfigStatus(*protobufs.RemoteConfigStatus) error {
 	return nil
 }
