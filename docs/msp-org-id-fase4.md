@@ -71,7 +71,7 @@ El detalle exacto de cada consulta (y la comprobación de recuentos) está en by
 
 ## 5. No cubiertas
 
-`durationSort`, `span_attributes` (traces), `capacity_daily`, `capacity_series`, `samples_v2`, `time_series_v2` (legados) y
-las `usage` de los tres esquemas siguen sin `org_id`. Las `usage` son medición del despliegue; `samples_v2`/`time_series_v2`
-son legado sin lecturas; `capacity_*` agregan consumo del despliegue (se revisa con #35). `durationSort` y `span_attributes`:
-pendientes de comprobar si alguna ruta de la API las lee.
+`durationSort` y `span_attributes` (trazas) están vacías y ninguna ruta de la API las lee (la tabla de duración se asigna
+en el reader pero no se consulta): sin fuga, no necesitan `org_id`. `samples_v2` y `time_series_v2` son legado sin lecturas.
+Las `usage` de los tres esquemas son medición del despliegue, no telemetría de cliente; `capacity_daily` y `capacity_series`
+agregan consumo del despliegue (se revisa con bylonis/bylonis#35).
